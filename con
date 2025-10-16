@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Servo Control - Web Serial</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#f3f4f6; }
+    .card { background:#fff; border-radius:12px; padding:22px; box-shadow:0 8px 30px rgba(0,0,0,0.08); width:360px; text-align:center;}
+    h1 { font-size:20px; margin:0 0 10px; color:#0f172a;}
+    .status { margin-bottom:14px; color:#334155; font-size:14px; }
+    .controls { display:flex; gap:10px; justify-content:center; margin-bottom:12px; }
+    button { padding:12px 14px; border-radius:10px; border: none; background:#2563eb; color:white; font-weight:600; cursor:pointer; box-shadow:0 6px 18px rgba(37,99,235,0.14);}
+    button.secondary { background:#64748b; }
+    .big { padding:16px 18px; font-size:16px; }
+    .info { font-size:13px; color:#475569; margin-top:10px; }
+    .small { font-size:12px; color:#94a3b8; margin-top:6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Servo Control (Left / Right / Center)</h1>
+    <div class="status" id="status">Not connected</div>
+
+    <div style="margin-bottom:12px;">
+      <button id="connectBtn" class="secondary">Connect</button>
+      <button id="disconnectBtn" class="secondary" disabled>Disconnect</button>
+    </div>
+
+    <div class="controls">
+      <button id="leftBtn" class="big" disabled>◀ Left</button>
+      <button id="centerBtn" class="big" disabled>⦿ Center</button>
+      <button id="rightBtn" class="big" disabled>Right ▶</button>
+    </div>
+
+    <div class="info">Keyboard shortcuts: ← Left, → Right, Space Center</div>
+    <div class="small" id="log">Last: —</div>
+  </div>
+
+  <script>
+    let port = null;
+    let writer = null;
+    const statusEl = document.getElementById('status');
+    const logEl = document.getElementById('log');
+    const connectBtn = document.getElementById('connectBtn');
+    const disconnectBtn = document.getElementById('disconnectBtn');
+    const leftBtn = document.getElementById('leftBtn');
+    const rightBtn = document.getElementById('rightBtn');
+    const centerBtn = document.getElementById('centerBtn');
+
+    function setStatus(text) {
+      statusEl.textContent = text;
+    }
+    function setLast(text) {
+      logEl.textContent = 'Last: ' + text;
+    }
+
+    async function connect() {
+      if (!("serial" in navigator)) {
+        setStatus("Web Serial not supported. Use Chrome/Edge.");
+        return;
+      }
+      try {
+        // Request a port
+        port = await navigator.serial.requestPort();
+        // open with same speed as Arduino sketch
+        await port.open({ baudRate: 9600 });
+        setStatus('Connected');
+        connectBtn.disabled = true;
+        disconnectBtn.disabled = false;
+        leftBtn.disabled = false;
+        rightBtn.disabled = false;
+        centerBtn.disabled = false;
+
+        // Create a writer
+        const textEncoder = new TextEncoderStream();
+        const writableStreamClosed = textEncoder.readable.pipeTo(port.writable);
+        writer = textEncoder.writable.getWriter();
+
+        // Optionally read incoming messages (we'll read and log)
+        listenToPort();
+      } catch (err) {
+        console.error(err);
+        setStatus('Connection failed: ' + err.message);
+      }
+    }
+
+    async function disconnect() {
+      try {
+        if (writer) {
+          await writer.close();
+          writer = null;
+        }
+        if (port) {
+          await port.close();
+          port = null;
+        }
+        setStatus('Disconnected');
+      } catch (err) {
+        console.error(err);
+        setStatus('Error closing: ' + err.message);
+      } finally {
+        connectBtn.disabled = false;
+        disconnectBtn.disabled = true;
+        leftBtn.disabled = true;
+        rightBtn.disabled = true;
+        centerBtn.disabled = true;
+        setLast('—');
+      }
+    }
+
+    async function listenToPort() {
+      // Read from the serial port and print to console/log
+      try {
+        const textDecoder = new TextDecoderStream();
+        const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
+        const reader = textDecoder.readable.getReader();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            console.log('From device:', value);
+            // optionally show on UI
+            setStatus('Connected — device: ' + value.trim());
+          }
+        }
+      } catch (err) {
+        console.warn('Read loop ended:', err);
+      }
+    }
+
+    async function sendChar(ch) {
+      if (!writer) {
+        setStatus('Not connected');
+        return;
+      }
+      try {
+        await writer.write(ch);
+        setLast(ch);
+      } catch (err) {
+        console.error('Write error', err);
+        setStatus('Write error: ' + err.message);
+      }
+    }
+
+    // Button handlers
+    connectBtn.onclick = connect;
+    disconnectBtn.onclick = disconnect;
+    leftBtn.onclick = () => sendChar('L');
+    rightBtn.onclick = () => sendChar('R');
+    centerBtn.onclick = () => sendChar('C');
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') sendChar('L');
+      if (e.key === 'ArrowRight') sendChar('R');
+      if (e.code === 'Space') { e.preventDefault(); sendChar('C'); }
+    });
+  </script>
+</body>
+</html>
